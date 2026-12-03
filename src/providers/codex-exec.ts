@@ -62,7 +62,6 @@ export const OUTPUT_SCHEMA = {
         required: ["path"],
         properties: {
           path: { type: "string", description: "Path to the saved image, relative to the working directory." },
-          revised_prompt: { type: "string" },
         },
       },
     },
@@ -229,6 +228,42 @@ export function extractPathsFromLine(line: string): string[] {
 }
 
 /**
+ * The reason a run failed, from a `turn.failed` or `error` event.
+ *
+ * Codex writes the backend's error to stdout, and often as a JSON body inside the
+ * message string. Its stderr carries only startup lines such as "Reading
+ * additional input from stdin...", so stderr alone hides why a run died.
+ */
+export function extractErrorFromLine(line: string): string | undefined {
+  let event: { type?: unknown; message?: unknown; error?: { message?: unknown } } | null;
+  try {
+    event = JSON.parse(line.trim());
+  } catch {
+    return undefined;
+  }
+  const raw =
+    event?.type === "turn.failed"
+      ? event.error?.message
+      : event?.type === "error"
+        ? event.message
+        : undefined;
+  if (typeof raw !== "string") return undefined;
+  try {
+    const body = JSON.parse(raw);
+    const message = body?.error?.message;
+    if (typeof message === "string") {
+      const extra = [body.error.code, body.status && `HTTP ${body.status}`]
+        .filter(Boolean)
+        .join(", ");
+      return extra ? `${message} (${extra})` : message;
+    }
+  } catch {
+    // A plain-text message. Report it as it is.
+  }
+  return raw;
+}
+
+/**
  * Read a model-supplied path, but only if it really lives inside the workdir.
  *
  * The model runs with `workspace-write` and writes its own final message, so the
@@ -286,6 +321,8 @@ interface ChildHarvest {
   code: number | null;
   signal: NodeJS.Signals | null;
   stderr: string;
+  /** The last failure codex reported in its event stream, if any. */
+  failureMessage?: string;
   /**
    * Set when the child emitted `error`. `spawned` is the whole point of this
    * field: a failure BEFORE the spawn provably reached no backend and is the one
@@ -309,6 +346,7 @@ export async function collectFromChild(
   const images: Buffer[] = [];
   const paths: string[] = [];
   let stderr = "";
+  let failureMessage: string | undefined;
 
   const timer = setTimeout(() => {
     child.kill("SIGKILL");
@@ -340,6 +378,7 @@ export async function collectFromChild(
         const image = extractImageFromLine(line);
         if (image) images.push(image);
         paths.push(...extractPathsFromLine(line));
+        failureMessage = extractErrorFromLine(line) ?? failureMessage;
       }
     } catch {
       // A broken stdout pipe costs the REST of the stream, not the lines already
@@ -382,6 +421,7 @@ export async function collectFromChild(
       images,
       paths,
       stderr,
+      ...(failureMessage !== undefined && { failureMessage }),
       ...result,
       // `pid` is set once the OS accepted the fork. Undefined means the spawn
       // itself failed, which is the only provably not-submitted case here.
@@ -488,11 +528,8 @@ export async function generateViaCodexExec(
       stdio: ["ignore", "pipe", "pipe"],
     });
 
-    const { images: inlineImages, paths, code, signal, stderr, error } = await collectFromChild(
-      child,
-      timeoutMs,
-      options.deadline,
-    );
+    const harvest = await collectFromChild(child, timeoutMs, options.deadline);
+    const { images: inlineImages, paths, code, signal, stderr, failureMessage, error } = harvest;
 
     // The spawn never happened, so nothing exists to harvest and nothing was
     // submitted. This is the only genuinely retryable exec failure.
@@ -541,7 +578,8 @@ export async function generateViaCodexExec(
       // Only a failure BEFORE the spawn is genuinely not-submitted. That case is
       // handled by `hasCodexBinary()` and by the spawn error path above.
       throw new SubmissionUncertain(
-        `codex exec exited with code ${code}: ${redact(stderr.slice(-500))}`,
+        `codex exec exited with code ${code}: ` +
+          redact(failureMessage?.slice(0, 500) ?? stderr.slice(-500)),
       );
     }
 

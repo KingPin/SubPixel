@@ -15,6 +15,7 @@ import {
 import { createDeadline, type Deadline } from "../../src/core/deadline.js";
 import { silentLogger } from "../../src/core/logger.js";
 import {
+  OUTPUT_SCHEMA,
   STDERR_KEEP,
   buildCodexArgs,
   collectFromChild,
@@ -340,6 +341,34 @@ describe("generateViaCodexExec", () => {
     // is allowed to spend a second unit of quota on our behalf.
     expect((error as SubmissionUncertain).submission).toBe("uncertain");
     expect((error as SubmissionUncertain).canFallback).toBe(false);
+  });
+
+  it("reports the backend's error from the event stream, not the stderr chatter", async () => {
+    // Captured from codex-cli 0.172.0. The only stderr line was "Reading additional
+    // input from stdin...", and the real reason arrived on stdout as JSON wrapped
+    // in a JSON string.
+    const inner = JSON.stringify({
+      type: "error",
+      error: {
+        message: "Invalid schema for response_format 'codex_output_schema': Missing 'note'.",
+        code: "invalid_json_schema",
+      },
+      status: 400,
+    });
+    const lines = [
+      JSON.stringify({ type: "turn.started" }),
+      JSON.stringify({ type: "error", message: inner }),
+      JSON.stringify({ type: "turn.failed", error: { message: inner } }),
+    ];
+    const error = await generateViaCodexExec(
+      { prompt: "a fox" },
+      { model: "m", spawnFn: fakeSpawn(lines, 1) as never },
+    ).catch((err: unknown) => err);
+    expect(error).toBeInstanceOf(SubmissionUncertain);
+    expect((error as Error).message).toBe(
+      "codex exec exited with code 1: Invalid schema for response_format " +
+        "'codex_output_schema': Missing 'note'. (invalid_json_schema, HTTP 400)",
+    );
   });
 
   it("reports a failed spawn as BackendUnavailable, through the real spawn API", async () => {
@@ -674,5 +703,23 @@ describe("generateViaCodexExec", () => {
       generateViaCodexExec(editRequest, { model: "m", spawnFn: spawnFn as never }),
     ).rejects.toBeInstanceOf(ContentBlocked);
     await expect(stat(join(workdir, "inputs"))).rejects.toThrow();
+  });
+});
+
+describe("OUTPUT_SCHEMA", () => {
+  // The backend validates --output-schema in strict mode: every object must list
+  // all of its properties in `required`. An optional property makes every exec
+  // run fail with a 400 before any image is drawn (codex-cli 0.172).
+  it("lists every property as required, at every level", () => {
+    const check = (node: unknown, at: string): void => {
+      if (!node || typeof node !== "object") return;
+      const n = node as { properties?: Record<string, unknown>; required?: string[]; items?: unknown };
+      if (n.properties) {
+        expect([...(n.required ?? [])].sort(), at).toEqual(Object.keys(n.properties).sort());
+        for (const [k, v] of Object.entries(n.properties)) check(v, `${at}.${k}`);
+      }
+      if (n.items) check(n.items, `${at}[]`);
+    };
+    check(OUTPUT_SCHEMA, "root");
   });
 });

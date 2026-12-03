@@ -62,7 +62,6 @@ export const OUTPUT_SCHEMA = {
         required: ["path"],
         properties: {
           path: { type: "string", description: "Path to the saved image, relative to the working directory." },
-          revised_prompt: { type: "string" },
         },
       },
     },

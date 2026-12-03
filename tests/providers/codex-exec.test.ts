@@ -15,6 +15,7 @@ import {
 import { createDeadline, type Deadline } from "../../src/core/deadline.js";
 import { silentLogger } from "../../src/core/logger.js";
 import {
+  OUTPUT_SCHEMA,
   STDERR_KEEP,
   buildCodexArgs,
   collectFromChild,
@@ -674,5 +675,23 @@ describe("generateViaCodexExec", () => {
       generateViaCodexExec(editRequest, { model: "m", spawnFn: spawnFn as never }),
     ).rejects.toBeInstanceOf(ContentBlocked);
     await expect(stat(join(workdir, "inputs"))).rejects.toThrow();
+  });
+});
+
+describe("OUTPUT_SCHEMA", () => {
+  // The backend validates --output-schema in strict mode: every object must list
+  // all of its properties in `required`. An optional property makes every exec
+  // run fail with a 400 before any image is drawn (codex-cli 0.172).
+  it("lists every property as required, at every level", () => {
+    const check = (node: unknown, at: string): void => {
+      if (!node || typeof node !== "object") return;
+      const n = node as { properties?: Record<string, unknown>; required?: string[]; items?: unknown };
+      if (n.properties) {
+        expect([...(n.required ?? [])].sort(), at).toEqual(Object.keys(n.properties).sort());
+        for (const [k, v] of Object.entries(n.properties)) check(v, `${at}.${k}`);
+      }
+      if (n.items) check(n.items, `${at}[]`);
+    };
+    check(OUTPUT_SCHEMA, "root");
   });
 });

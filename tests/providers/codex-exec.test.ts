@@ -343,6 +343,34 @@ describe("generateViaCodexExec", () => {
     expect((error as SubmissionUncertain).canFallback).toBe(false);
   });
 
+  it("reports the backend's error from the event stream, not the stderr chatter", async () => {
+    // Captured from codex-cli 0.172.0. The only stderr line was "Reading additional
+    // input from stdin...", and the real reason arrived on stdout as JSON wrapped
+    // in a JSON string.
+    const inner = JSON.stringify({
+      type: "error",
+      error: {
+        message: "Invalid schema for response_format 'codex_output_schema': Missing 'note'.",
+        code: "invalid_json_schema",
+      },
+      status: 400,
+    });
+    const lines = [
+      JSON.stringify({ type: "turn.started" }),
+      JSON.stringify({ type: "error", message: inner }),
+      JSON.stringify({ type: "turn.failed", error: { message: inner } }),
+    ];
+    const error = await generateViaCodexExec(
+      { prompt: "a fox" },
+      { model: "m", spawnFn: fakeSpawn(lines, 1) as never },
+    ).catch((err: unknown) => err);
+    expect(error).toBeInstanceOf(SubmissionUncertain);
+    expect((error as Error).message).toBe(
+      "codex exec exited with code 1: Invalid schema for response_format " +
+        "'codex_output_schema': Missing 'note'. (invalid_json_schema, HTTP 400)",
+    );
+  });
+
   it("reports a failed spawn as BackendUnavailable, through the real spawn API", async () => {
     // Not a mocked exit code. A real `spawn` of a path that does not exist emits
     // `error`, and without a listener that is an unhandled event that kills the

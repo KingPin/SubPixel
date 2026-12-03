@@ -9,6 +9,26 @@ version had. Those changes are listed under **Changed** with what they affect.
 
 ## [Unreleased]
 
+## [0.4.3] - 2026-12-03
+
+### Fixed
+
+- The `codex-exec` backend works again. The Codex backend now validates
+  `--output-schema` in strict mode, where every property must be listed in
+  `required`. The optional `revised_prompt` field broke that rule, so every
+  `codex-exec` run failed with HTTP 400 (`invalid_json_schema`) before it drew
+  anything (codex-cli 0.172.0). The field is removed. Nothing read it.
+- A failed `codex-exec` run now reports the backend's error. Codex writes it to
+  stdout as a `turn.failed` event, and subpixel reported only stderr, which
+  holds startup lines such as "Reading additional input from stdin...".
+
+### Security
+
+- `cross-spawn` 7.1.2 fixes command injection when spawning batch files on
+  Windows. It is a transitive dependency of `@modelcontextprotocol/sdk`.
+  `sharp` 0.35.6, `vitest` 5.1.2, and `@types/node` 26.6.11 are updated in the
+  lockfile. `npm audit` reports no known vulnerabilities.
+
 ## [0.4.2] - 2026-11-11
 
 Dependency refresh only. No code changed. The vulnerable packages are all
@@ -353,7 +373,8 @@ rather than half of one, and telling a caller what actually happened.
 
 Initial release.
 
-[unreleased]: https://github.com/KingPin/SubPixel/compare/v0.4.2...HEAD
+[unreleased]: https://github.com/KingPin/SubPixel/compare/v0.4.3...HEAD
+[0.4.3]: https://github.com/KingPin/SubPixel/compare/v0.4.2...v0.4.3
 [0.4.2]: https://github.com/KingPin/SubPixel/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/KingPin/SubPixel/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/KingPin/SubPixel/compare/v0.3.0...v0.4.0
